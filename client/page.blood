@@ -1,0 +1,88 @@
+/// The local web page. Everything from a webhook is put in as text, never as HTML.
+namespace hookvein
+
+pub const PAGE: str = r##"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>hookvein</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/app.css"></head>
+<body>
+<header><b>hookvein</b><input id="q" type="search" placeholder="Search method, path, headers, body"></header>
+<main><ul id="list"></ul>
+<section><div id="bar" hidden><button id="replay">Replay</button>
+<label><input id="secrets" type="checkbox"> Show hidden headers</label><span id="note"></span></div>
+<pre id="detail">Waiting for webhooks.</pre></section></main>
+<script src="/app.js"></script>
+</body></html>
+"##
+
+pub const CSS: str = r##"
+:root { color-scheme: light dark; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #8884; }
+header input { flex: 1; padding: 6px 8px; }
+header input::placeholder { color: inherit; opacity: .7; }
+main { flex: 1; display: flex; min-height: 0; }
+ul { list-style: none; margin: 0; padding: 0; width: 38%; overflow: auto; border-right: 1px solid #8884; }
+li { padding: 6px 12px; border-bottom: 1px solid #8882; cursor: pointer; word-break: break-all; }
+li.on { background: #4a90d933; }
+li.bad .s { color: #d9534f; }
+li .s { font-weight: 600; margin-right: 8px; }
+li small { display: block; opacity: .6; }
+section { flex: 1; overflow: auto; padding: 8px 12px; }
+#bar { display: flex; gap: 12px; align-items: center; }
+pre { white-space: pre-wrap; word-break: break-all; font: 13px/1.45 ui-monospace, monospace; }
+"##
+
+pub const JS: str = r##"
+"use strict";
+const key = location.hash.slice(1) || sessionStorage.getItem("key") || "";
+sessionStorage.setItem("key", key);
+history.replaceState(null, "", "/");
+const $ = (id) => document.getElementById(id);
+let chosen = 0, last = "";
+async function api(path, method) {
+  const r = await fetch(path, { method: method || "GET", headers: { "x-hookvein-key": key } });
+  if (!r.ok) throw new Error(r.status === 403 ? "Open the address that `hookvein ui` printed." : "Error " + r.status);
+  return r.json();
+}
+function row(h) {
+  const li = document.createElement("li");
+  const s = document.createElement("span"), t = document.createElement("span"), m = document.createElement("small");
+  s.className = "s"; s.textContent = h.error || h.status || "...";
+  t.textContent = h.method + " " + h.path;
+  m.textContent = "#" + h.id + "  " + h.at + "  " + h.inbox + "  " + h.ms + " ms" + (h.replay_of ? "  replay of #" + h.replay_of : "");
+  if (h.error || h.status >= 400) li.className = "bad";
+  if (h.id === chosen) li.classList.add("on");
+  li.append(s, t, m);
+  li.onclick = () => show(h.id);
+  return li;
+}
+async function refresh() {
+  try {
+    const d = await api("/api/hooks?q=" + encodeURIComponent($("q").value));
+    const now = JSON.stringify(d) + chosen;
+    if (now !== last) { last = now; $("list").replaceChildren(...d.hooks.map(row)); }
+  } catch (e) { $("detail").textContent = e.message; }
+}
+async function show(id) {
+  chosen = id;
+  try {
+    const d = await api("/api/hook?id=" + id + ($("secrets").checked ? "&secrets=1" : ""));
+    $("detail").textContent = d.text;
+    $("bar").hidden = false;
+  } catch (e) { $("detail").textContent = e.message; }
+  refresh();
+}
+$("q").oninput = refresh;
+$("secrets").onchange = () => chosen && show(chosen);
+$("replay").onclick = async () => {
+  $("note").textContent = "Sending...";
+  try {
+    const d = await api("/api/replay?id=" + chosen, "POST");
+    $("note").textContent = "Saved as #" + d.id + ": " + (d.error || d.status);
+    await show(d.id);
+  } catch (e) { $("note").textContent = e.message; }
+};
+refresh();
+setInterval(refresh, 1500);
+"##

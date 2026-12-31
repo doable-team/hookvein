@@ -1,0 +1,77 @@
+/// The data folder: one secret per inbox and the history database. Only the user can read it.
+namespace hookvein
+
+pub struct Problem {
+    pub why: str
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } fails { Problem } {
+    if std.sys.Env.var("HOOKVEIN_HOME") is .Some(dir) {
+        if dir.len() > 0 { return dir.clone() }
+    }
+    let .Some(home) = std.sys.Env.var("HOME") else {
+        if std.sys.Env.var("USERPROFILE") is .Some(profile) { return std.path.join(profile, ".hookvein") }
+        fail Problem { why: "set HOOKVEIN_HOME: no home folder found" }
+    }
+    std.path.join(home, ".hookvein")
+}
+
+pub fn ensure_home(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? { return }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+}
+
+pub fn db_path(dir: str) -> str {
+    std.path.join(dir, "history.db")
+}
+
+pub fn private_db(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path: str = db_path(dir)
+    let how: std.sys.OpenHow = if std.sys.Fs.exists(path)? { .ReadWrite } else { .CreateNew }
+    let fd: std.os.Fd = std.sys.Fs.open(path, how)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, 384)?
+}
+
+/// Inbox names are file names, so only letters, digits, `-` and `_`.
+pub fn valid_name(name: str) -> bool {
+    if name.len() == 0 || name.len() > 40 { return false }
+    for i in 0..name.len() {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        if !ok { return false }
+    }
+    true
+}
+
+/// The inbox's secret, made on first use.
+pub fn secret_for(dir: str, name: str) -> str
+    needs { std.sys.Fs, std.sys.Random }
+    fails { std.sys.IoError, std.Malformed, std.os.Errno, Problem } {
+    if !valid_name(name) { fail Problem { why: "an inbox name is up to 40 letters, digits, - or _" } }
+    ensure_home(dir)?
+    let path: str = std.path.join(dir, "inbox-$name.secret")
+    if std.sys.Fs.exists(path)? {
+        let secret: str = std.sys.Fs.read_text(path)?.trim().clone()
+        if secret.len() < 32 { fail Problem { why: "$path is damaged; delete it to make a new inbox" } }
+        return secret
+    }
+    let secret: str = std.enc.hex_str(std.sys.Random.bytes(32)?)
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, 384)?
+    std.sys.Fs.write_all(fd, secret)?
+    secret
+}
+
+pub fn inbox_names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    if !std.sys.Fs.exists(dir)? { return names }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.starts_with("inbox-") && entry.name.ends_with(".secret") {
+            names.push(entry.name[6..entry.name.len() - 7].clone())
+        }
+    }
+    names.sort()
+    names
+}

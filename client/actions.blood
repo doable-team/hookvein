@@ -1,0 +1,45 @@
+/// What the command line, the web page and the MCP server all do.
+namespace hookvein
+
+pub fn find_hook(id: i64) -> Hook needs { sql.Db } fails { sql.Error, Problem } {
+    let .Some(h) = get_hook(id)? else { fail Problem { why: "no webhook #$id" } }
+    h
+}
+
+/// Sends a saved request again and saves the result as a new entry.
+pub fn replay(id: i64, to: str, retries: u64) -> (i64, Reply) needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Problem } {
+    let h: Hook = find_hook(id)?
+    let target: str = if to.len() > 0 { to.clone() } else { h.target.clone() }
+    let request = Request { method: h.method.clone(), path: h.path.clone(), headers: unpack_headers(h.headers), body: h.body.clone() }
+    let row: i64 = save_request(h.inbox, target, request, id)?
+    let reply: Reply = forward(target, request, retries)
+    save_reply(row, reply)?
+    (row, reply)
+}
+
+pub fn summary_line(s: Summary) -> str {
+    let result: str = if s.error.len() > 0 { s.error.clone() } else if s.status == 0 { "waiting" } else { "${s.status}" }
+    let again: str = if s.replay_of > 0 { "  (replay of #${s.replay_of})" } else { "" }
+    "#${s.id}  ${s.at}  ${s.inbox}  ${s.method} ${clean(hide_query(s.path))}  ->  $result  ${s.ms} ms  ${s.size} B$again"
+}
+
+fn headers_text(headers: Vec<Vec<str>>, secrets: bool) -> str {
+    let shown: Vec<Vec<str>> = if secrets { headers.clone() } else { redact(headers) }
+    let out: str = ""
+    for pair in shown {
+        if pair.len() == 2 { out.push("  ${pair[0]}: ${pair[1]}\n") }
+    }
+    out
+}
+
+/// One saved request and its reply as text.
+pub fn describe(h: Hook, secrets: bool) -> str {
+    let out: str = "#${h.id}  ${h.at}  inbox ${h.inbox}\n${h.method} ${if secrets { h.path.clone() } else { hide_query(h.path) }}  to ${h.target}\n"
+    if h.replay_of > 0 { out.push("replay of #${h.replay_of}\n") }
+    out.push("\nRequest headers:\n${headers_text(unpack_headers(h.headers), secrets)}")
+    out.push("\nRequest body (${h.body.len()} bytes):\n${pretty_body(h.body)}\n")
+    let result: str = if h.error.len() > 0 { "no reply: ${h.error}" } else if h.status == 0 { "waiting" } else { "${h.status}" }
+    out.push("\nReply: $result  ${h.ms} ms\n${headers_text(unpack_headers(h.res_headers), secrets)}")
+    out.push("\nReply body (${h.res_body.len()} bytes):\n${pretty_body(h.res_body)}\n")
+    clean(out)
+}

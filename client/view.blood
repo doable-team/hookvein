@@ -1,0 +1,205 @@
+/// Showing saved requests: hiding secrets, cleaning text, curl, diff and signature checks.
+namespace hookvein
+
+/// Webhook content comes from strangers: keep control characters away from the terminal.
+pub fn clean(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let skip: bool = false
+    for i in 0..s.len() {
+        if skip {
+            skip = false
+            continue
+        }
+        let c: u8 = s.byte(i)
+        // 0xC2 0x80..0x9F are the C1 controls.
+        let c1: bool = c == 194u8 && i + 1 < s.len() && s.byte(i + 1) >= 128u8 && s.byte(i + 1) <= 159u8
+        if c1 { skip = true }
+        if (c < 32u8 && c != 10u8 && c != 9u8) || c == 127u8 || c1 { out.push_byte(63u8) } else { out.push_byte(c) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn sensitive(name: str) -> bool {
+    let n: str = std.text.ascii_lower_str(name)
+    n.contains("auth") || n.contains("cookie") || n.contains("token") || n.contains("secret") || n.contains("sig") || n.contains("hmac")
+        || n.contains("key") || n.contains("password")
+}
+
+/// The path with the values of secret-looking query parameters hidden.
+pub fn hide_query(path: str) -> str {
+    if !path.contains("?") { return path.clone() }
+    let parts: Vec<str> = path.split("?")
+    let query: str = path[parts[0].len() + 1..path.len()].clone()
+    let shown: Vec<str> = []
+    for pair in query.split("&") {
+        let name: str = pair.split("=")[0].clone()
+        if pair.contains("=") && sensitive(name) { shown.push("$name=[hidden]") } else { shown.push(pair.clone()) }
+    }
+    "${parts[0]}?${std.text.join(shown, "&")}"
+}
+
+pub fn redact(headers: Vec<Vec<str>>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for pair in headers {
+        if pair.len() == 2 && sensitive(pair[0]) { out.push([pair[0].clone(), "[hidden]"]) } else { out.push(pair.clone()) }
+    }
+    out
+}
+
+pub fn header_value(headers: Vec<Vec<str>>, name: str) -> Option<str> {
+    for pair in headers {
+        if pair.len() == 2 && std.text.eq_ignore_ascii_case(pair[0], name) { return .Some(pair[1].clone()) }
+    }
+    .None
+}
+
+/// Whether `body` can be shown and copied as text.
+pub fn is_text(body: [u8]) -> bool {
+    for c in body {
+        if c < 32u8 && c != 10u8 && c != 9u8 && c != 13u8 { return false }
+    }
+    try { std.bytes.validate_utf8(body)? } catch { std.Malformed { .. } => return false }
+    true
+}
+
+/// The body for reading: indented JSON, text, or the size of binary data.
+pub fn pretty_body(body: [u8]) -> str {
+    if body.len() == 0 { return "" }
+    if !is_text(body) { return "[${body.len()} bytes of binary data]" }
+    let text: str = std.text.from_utf8_lossy(body)
+    let t: str = text.trim().clone()
+    if body.len() <= 262_144 && (t.starts_with("{") || t.starts_with("[")) {
+        return try { std.json.format_pretty(t)? } catch { std.json.Bad { .. } => text }
+    }
+    text
+}
+
+fn quote(s: str) -> str {
+    let q: str = s.replace("'", "'\\''")
+    "'$q'"
+}
+
+fn header_name_ok(name: str) -> bool {
+    if name.len() == 0 { return false }
+    for i in 0..name.len() {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+        if !ok { return false }
+    }
+    true
+}
+
+/// A curl command that sends the same request. Hidden values must be filled in by hand.
+pub fn as_curl(h: Hook, target: str, secrets: bool) -> str fails { BadAddress } {
+    let headers: Vec<Vec<str>> = unpack_headers(h.headers)
+    if !secrets { headers = redact(headers) }
+    let url: str = join_target(target, if secrets { h.path.clone() } else { hide_query(h.path) })?
+    let cmd: str = if h.method == "HEAD" { "curl --head" } else { "curl -X ${quote(h.method)}" }
+    cmd = "$cmd --globoff --path-as-is ${quote(url)}"
+    for pair in headers {
+        if pair.len() != 2 || !header_name_ok(pair[0]) || hop_header(pair[0]) { continue }
+        let line: str = "${pair[0]}: ${pair[1]}"
+        cmd = "$cmd \\\n  -H ${quote(line)}"
+    }
+    if h.body.len() == 0 { return cmd }
+    // On the command line only when it is short and printing it changes nothing.
+    if h.body.len() <= 65_536 && is_text(h.body) {
+        let text: str = std.text.from_utf8_lossy(h.body)
+        // --data-raw never reads a file, even when the body starts with @.
+        if clean(text) == text { return "$cmd \\\n  --data-raw ${quote(text)}" }
+    }
+    // A here-document has no size limit and keeps every byte.
+    "base64 -d <<'HOOKVEIN' | $cmd \\\n  --data-binary @-\n${std.enc.base64_str(h.body, std.enc.Base64.Standard)}\nHOOKVEIN"
+}
+
+/// Lines of `a` and `b` marked `  `, `- ` or `+ ` (longest common subsequence).
+pub fn diff_lines(a: str, b: str) -> str {
+    let x: Vec<str> = a.split("\n")
+    let y: Vec<str> = b.split("\n")
+    let n: u64 = x.len()
+    let m: u64 = y.len()
+    if n > 2000 || m > 2000 {
+        return if a == b { "  (same)\n" } else { "  (different; too long to compare line by line)\n" }
+    }
+    let w: u64 = m + 1
+    let t: Vec<u32> = Vec.filled<u32>((n + 1) * w, 0u32)
+    for i in 0..n {
+        let r: u64 = n - 1 - i
+        for j in 0..m {
+            let c: u64 = m - 1 - j
+            t[r * w + c] = if x[r] == y[c] { t[(r + 1) * w + c + 1] + 1u32 } else { std.num.max(t[(r + 1) * w + c], t[r * w + c + 1]) }
+        }
+    }
+    let out: str = ""
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < n || j < m {
+        if i < n && j < m && x[i] == y[j] {
+            out.push("  ${x[i]}\n")
+            i += 1
+            j += 1
+        } else if i < n && (j >= m || t[(i + 1) * w + j] >= t[i * w + j + 1]) {
+            out.push("- ${x[i]}\n")
+            i += 1
+        } else {
+            out.push("+ ${y[j]}\n")
+            j += 1
+        }
+    }
+    out
+}
+
+fn as_document(h: Hook, secrets: bool) -> str {
+    let headers: Vec<Vec<str>> = unpack_headers(h.headers)
+    if !secrets { headers = redact(headers) }
+    let lines: Vec<str> = []
+    for pair in headers {
+        if pair.len() == 2 { lines.push("${std.text.ascii_lower_str(pair[0])}: ${pair[1]}") }
+    }
+    lines.sort()
+    "${h.method} ${if secrets { h.path.clone() } else { hide_query(h.path) }}\n${std.text.join(lines, "\n")}\n\n${pretty_body(h.body)}"
+}
+
+pub fn diff_hooks(a: Hook, b: Hook, secrets: bool) -> str {
+    clean(diff_lines(as_document(a, secrets), as_document(b, secrets)))
+}
+
+fn hex_hmac(secret: str, data: [u8]) -> str {
+    let mac: [u8; 32] = std.crypto.hmac_sha256(secret, data)
+    std.enc.hex_str(mac)
+}
+
+fn same(a: str, b: str) -> bool {
+    std.crypto.ct_eq(a, b)
+}
+
+/// Checks a provider's signature over the saved body. `secret` is the user's signing secret.
+pub fn check_signature(provider: str, headers: Vec<Vec<str>>, body: [u8], secret: str) -> str {
+    if provider == "github" {
+        let .Some(got) = header_value(headers, "x-hub-signature-256") else { return "no X-Hub-Signature-256 header" }
+        return if same(got, "sha256=${hex_hmac(secret, body)}") { "valid" } else { "INVALID" }
+    }
+    if provider == "razorpay" {
+        let .Some(got) = header_value(headers, "x-razorpay-signature") else { return "no X-Razorpay-Signature header" }
+        return if same(got, hex_hmac(secret, body)) { "valid" } else { "INVALID" }
+    }
+    if provider == "stripe" {
+        let .Some(got) = header_value(headers, "stripe-signature") else { return "no Stripe-Signature header" }
+        let at: str = ""
+        let sigs: Vec<str> = []
+        for part in got.split(",") {
+            if part.starts_with("t=") { at = part[2..part.len()].clone() }
+            if part.starts_with("v1=") { sigs.push(part[3..part.len()].clone()) }
+        }
+        let signed = std.bytes.Bytes.new()
+        signed.push_str(at)
+        signed.push_str(".")
+        signed.push_bytes(body)
+        let want: str = hex_hmac(secret, signed.view_of())
+        for s in sigs {
+            if same(s, want) { return "valid (signed at unix time $at; an app may refuse an old one on replay)" }
+        }
+        return "INVALID"
+    }
+    "unknown provider; use github, razorpay or stripe"
+}

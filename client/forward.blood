@@ -1,0 +1,89 @@
+/// Sending one saved request to the user's app.
+namespace hookvein
+
+pub const MAX_REPLY: u64 = 8_388_608
+/// Just under the relay's 25 s, so the sender hears it from the client.
+pub const APP_TIMEOUT_MS: u64 = 23_000
+
+pub struct Request {
+    pub method: str
+    pub path: str
+    pub headers: Vec<Vec<str>>
+    pub body: Vec<u8>
+}
+
+pub struct Reply {
+    pub status: u64 = 0
+    pub headers: Vec<Vec<str>> = []
+    pub body: Vec<u8> = []
+    /// Empty, or `unreachable`, `timeout`, `too_large`, `bad_request` (see PROTOCOL.md).
+    pub error: str = ""
+    pub ms: u64 = 0
+}
+
+fn method_of(name: str) -> Option<http.Method> {
+    if name == "GET" { .Some(.Get) }
+    else if name == "HEAD" { .Some(.Head) }
+    else if name == "POST" { .Some(.Post) }
+    else if name == "PUT" { .Some(.Put) }
+    else if name == "DELETE" { .Some(.Delete) }
+    else if name == "PATCH" { .Some(.Patch) }
+    else if name == "OPTIONS" { .Some(.Options) }
+    else { .None }
+}
+
+/// Headers that belong to one connection, not to the message.
+fn hop_header(name: str) -> bool {
+    let n: str = std.text.ascii_lower_str(name)
+    n == "host" || n == "connection" || n == "content-length" || n == "transfer-encoding" || n == "keep-alive"
+        || n == "upgrade" || n == "expect" || n == "te" || n == "trailer" || n == "proxy-connection"
+}
+
+/// One attempt. The second value says the app was never reached, so trying again is safe.
+fn attempt(target: str, r: Request) -> (Reply, bool) needs { http.Client } {
+    let .Some(method) = method_of(r.method) else { return (Reply { error: "bad_request" }, false) }
+    let url: str = try { join_target(target, r.path)? } catch { BadAddress { .. } => return (Reply { error: "bad_request" }, false) }
+    let req = http.ClientRequest.new(method, url)
+        .with_timeout(http.ClientTimeout { connect_ms: 5_000, headers_ms: APP_TIMEOUT_MS, total_ms: APP_TIMEOUT_MS, idle_ms: APP_TIMEOUT_MS })
+        .with_max_response_bytes(MAX_REPLY)
+    for pair in r.headers {
+        if pair.len() != 2 || hop_header(pair[0]) { continue }
+        // A header the HTTP library refuses is left out; the saved copy still has it.
+        try { req.headers.append(pair[0], pair[1])? } catch { _ => () }
+    }
+    if r.body.len() > 0 { req = req.with_bytes_body(r.body.clone()) }
+    try {
+        let res = http.Client.execute(req)?
+        let headers: Vec<Vec<str>> = []
+        for h in res.headers.entries() {
+            headers.push([h.name.clone(), std.text.from_utf8_lossy(h.value)])
+        }
+        (Reply { status: res.status.to_u64(), headers, body: res.body.clone() }, false)
+    } catch {
+        http.ClientError.Request { kind, .. } => match kind {
+            http.RequestError.Connect { .. } | http.RequestError.Dns { .. } => (Reply { error: "unreachable" }, true),
+            http.RequestError.Timeout { .. } => (Reply { error: "timeout" }, false),
+            _ => (Reply { error: "unreachable" }, false),
+        },
+        http.ClientError.Response { kind, .. } => match kind {
+            http.ResponseError.BodyTooLarge { .. } => (Reply { error: "too_large" }, false),
+            _ => (Reply { error: "unreachable" }, false),
+        },
+    }
+}
+
+/// Sends `r` to `target`. With `retries`, tries again only while the app cannot be connected to.
+pub fn forward(target: str, r: Request, retries: u64) -> Reply needs { http.Client, std.sys.Clock } {
+    let start: u64 = std.sys.Clock.now()
+    let tried: u64 = 0
+    loop {
+        let (reply, safe) = attempt(target, r)
+        let waited: u64 = (std.sys.Clock.now() - start) / 1_000_000
+        // Stay inside the relay's reply time.
+        if !safe || tried >= retries || waited > 12_000 {
+            return Reply { ms: waited, ..reply }
+        }
+        tried += 1
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+}

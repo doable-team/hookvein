@@ -1,0 +1,105 @@
+/// `ui`: a web page on 127.0.0.1. Other websites are refused: the Host must be this server
+/// (no DNS rebinding) and the API needs the key from the printed address.
+namespace hookvein
+
+@derive(std.Json)
+pub struct HookList { pub hooks: Vec<Row> }
+
+@derive(std.Json)
+pub struct Row {
+    pub id: i64
+    pub inbox: str
+    pub at: str
+    pub method: str
+    pub path: str
+    pub status: i64
+    pub error: str
+    pub ms: i64
+    pub replay_of: i64
+}
+
+@derive(std.Json)
+pub struct Detail { pub text: str }
+
+@derive(std.Json)
+pub struct Replayed { pub id: i64, pub status: u64, pub error: str }
+
+fn row_of(s: Summary) -> Row {
+    Row { id: s.id, inbox: s.inbox.clone(), at: s.at.clone(), method: s.method.clone(), path: hide_query(s.path), status: s.status, error: s.error.clone(), ms: s.ms, replay_of: s.replay_of }
+}
+
+fn query_value(query: [u8], name: str) -> str {
+    let text: str = std.text.from_utf8_lossy(query)
+    for pair in text.split("&") {
+        let eq: str = "$name="
+        if pair.starts_with(eq) {
+            let out: str = ""
+            std.enc.push_percent_decode_form_lossy(mut out, pair[eq.len()..pair.len()])
+            return out
+        }
+    }
+    ""
+}
+
+fn secured(move r: http.Response) -> http.Response {
+    r.with_header("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("referrer-policy", "no-referrer")
+        .with_header("cache-control", "no-store")
+}
+
+fn page(content_type: str, body: str) -> http.Response {
+    secured(http.Response.text(200, body.clone()).with_content_type(content_type))
+}
+
+layer Ui.App(key: str, port: u16): http.App needs { sql.Db, http.Client, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/app.css", 1)?
+        b.add(.Get, "/app.js", 2)?
+        b.add(.Get, "/api/hooks", 3)?
+        b.add(.Get, "/api/hook", 4)?
+        b.add(.Post, "/api/replay", 5)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let host: str = req.header("host") ?? ""
+        if host != "127.0.0.1:$port" && host != "localhost:$port" {
+            return secured(http.Response.text(403, "wrong host\n"))
+        }
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        if req.route_id() == 0 { return page("text/html; charset=utf-8", PAGE) }
+        if req.route_id() == 1 { return page("text/css; charset=utf-8", CSS) }
+        if req.route_id() == 2 { return page("text/javascript; charset=utf-8", JS) }
+        if !std.crypto.ct_eq(req.header("x-hookvein-key") ?? "", key) {
+            return secured(http.Response.text(403, "missing key\n"))
+        }
+        let id: i64 = try { std.num.parse_i64(query_value(req.query(), "id"))? } catch { _ => 0 }
+        try {
+            if req.route_id() == 3 {
+                let rows: Vec<Row> = []
+                for s in list_hooks(query_value(req.query(), "q"), 200, true)? { rows.push(row_of(s)) }
+                secured(http.Response.json(200, HookList { hooks: rows }))
+            } else if req.route_id() == 4 {
+                let h: Hook = find_hook(id)?
+                secured(http.Response.json(200, Detail { text: describe(h, query_value(req.query(), "secrets") == "1") }))
+            } else {
+                let (row, reply) = replay(id, "", 0)?
+                secured(http.Response.json(200, Replayed { id: row, status: reply.status, error: reply.error.clone() }))
+            }
+        } catch {
+            Problem { why } => secured(http.Response.text(404, "$why\n")),
+            _ => secured(http.Response.text(500, "database error\n")),
+        }
+    }
+}
+
+pub fn run_ui(port: u16)
+    needs { sql.Db, http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, http.RouteConflict, std.os.Errno } {
+    let key: str = std.enc.hex_str(std.sys.Random.bytes(16)?)
+    provide { Ui.App(key, port) } {
+        std.sys.Stdio.eprintln("open http://127.0.0.1:$port/#$key")
+        http.serve(port)?
+    }
+}

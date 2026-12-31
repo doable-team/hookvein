@@ -1,0 +1,26 @@
+{
+  // Your own relay: `npm install && npx wrangler deploy`.
+  "name": "hookvein-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }],
+  "observability": { "enabled": false },
+
+  "env": {
+    // The shared relay: `npx wrangler deploy --env hosted`.
+    "hosted": {
+      "name": "hookvein-hosted",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "hookvein.doable.team", "custom_domain": true }],
+      "vars": { "HOSTED": "1", "ABUSE_CONTACT": "hello@doable.team" },
+      "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
+      "ratelimits": [
+        { "name": "RATE_INBOX", "namespace_id": "7301", "simple": { "limit": 120, "period": 60 } },
+        { "name": "RATE_IP", "namespace_id": "7302", "simple": { "limit": 300, "period": 60 } }
+      ],
+      "observability": { "enabled": false }
+    }
+  }
+}

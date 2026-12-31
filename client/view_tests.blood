@@ -1,0 +1,34 @@
+namespace hookvein
+
+test "github signature, the vector from GitHub's docs" {
+    let h: Vec<Vec<str>> = [["X-Hub-Signature-256", "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"]]
+    assert check_signature("github", h, std.bytes.of_str("Hello, World!"), "It's a Secret to Everybody") == "valid"
+    assert check_signature("github", h, std.bytes.of_str("Hello, World."), "It's a Secret to Everybody") == "INVALID"
+}
+
+test "razorpay and stripe signatures" {
+    // HMAC-SHA256 values computed with Python's hmac module.
+    let r: Vec<Vec<str>> = [["x-razorpay-signature", "add853b103fbcc936a194f9eb15e29c4ff08af6e47d5d1bca4f20218e31e4fff"]]
+    let s: Vec<Vec<str>> = [["stripe-signature", "t=1700000000,v1=c6ef4734033cee2367414a0939385eca0397754aa7a59716da7463a9298b5146"]]
+    assert check_signature("razorpay", r, std.bytes.of_str("{}"), "k") == "valid"
+    assert check_signature("razorpay", r, std.bytes.of_str("{}"), "other") == "INVALID"
+    assert check_signature("stripe", s, std.bytes.of_str("{}"), "k").starts_with("valid")
+    assert check_signature("stripe", s, std.bytes.of_str("{ }"), "k") == "INVALID"
+    assert check_signature("razorpay", s, std.bytes.of_str("{}"), "k") == "no X-Razorpay-Signature header"
+}
+
+test "secrets are hidden and control characters removed" {
+    let h = redact([["Authorization", "Bearer x"], ["X-Razorpay-Signature", "ab"], ["content-type", "text/plain"]])
+    assert h[0][1] == "[hidden]" && h[1][1] == "[hidden]" && h[2][1] == "text/plain"
+    assert clean("a\u{1b}[2Jb\rc\u{9b}d\n") == "a?[2Jb?c?d\n"
+}
+
+test "diff marks changed lines" {
+    assert diff_lines("a\nb\nc", "a\nx\nc") == "  a\n- b\n+ x\n  c\n"
+}
+
+test "secret query values are hidden" {
+    assert hide_query("/a?access_token=x&b=2&sig=y") == "/a?access_token=[hidden]&b=2&sig=[hidden]"
+    assert hide_query("/a/b") == "/a/b"
+    assert sensitive("x-shopify-hmac-sha256") && sensitive("paypal-transmission-sig")
+}

@@ -1,0 +1,98 @@
+/// The history of requests and replies, in SQLite on this machine.
+namespace hookvein
+
+@derive(sql.Row)
+pub struct Hook {
+    pub id: i64
+    pub inbox: str
+    pub at: str
+    pub method: str
+    pub path: str
+    /// JSON `[[name, value]]`, unredacted.
+    pub headers: str
+    pub body: Vec<u8>
+    pub target: str
+    /// 0 while waiting, or when the app gave no reply.
+    pub status: i64
+    pub res_headers: str
+    pub res_body: Vec<u8>
+    pub error: str
+    pub ms: i64
+    pub replay_of: i64
+}
+
+@derive(sql.Row)
+pub struct Summary {
+    pub id: i64
+    pub inbox: str
+    pub at: str
+    pub method: str
+    pub path: str
+    pub status: i64
+    pub error: str
+    pub ms: i64
+    pub size: i64
+    pub replay_of: i64
+}
+
+@derive(std.Json)
+pub struct HeaderList {
+    pub h: Vec<Vec<str>>
+}
+
+pub fn pack_headers(h: Vec<Vec<str>>) -> str {
+    std.json.encode<HeaderList>(HeaderList { h: h.clone() })
+}
+
+pub fn unpack_headers(text: str) -> Vec<Vec<str>> {
+    if text.len() == 0 { return [] }
+    try { std.json.decode<HeaderList>(text)?.h.clone() } catch { std.json.Bad { .. } => [] }
+}
+
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS hooks(id INTEGER PRIMARY KEY AUTOINCREMENT, inbox TEXT NOT NULL, at TEXT NOT NULL, at_ms INTEGER NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, headers TEXT NOT NULL, body BLOB NOT NULL, target TEXT NOT NULL, status INTEGER NOT NULL DEFAULT 0, res_headers TEXT NOT NULL DEFAULT '', res_body BLOB NOT NULL DEFAULT x'', error TEXT NOT NULL DEFAULT '', ms INTEGER NOT NULL DEFAULT 0, replay_of INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS hooks_at ON hooks(at_ms)")?
+}
+
+/// Saves a request before it is forwarded; answers its number.
+pub fn save_request(inbox: str, target: str, r: Request, replay_of: i64) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = std.sys.Clock.wall()
+    let at: str = std.time.format_rfc3339(now)
+    let at_ms: i64 = std.time.wall_ns() / 1_000_000
+    let row: Saved = sql.returning_one<Saved>(
+        "INSERT INTO hooks(inbox, at, at_ms, method, path, headers, body, target, replay_of) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        [sql.text(inbox), sql.text(at), sql.int(at_ms), sql.text(r.method), sql.text(r.path), sql.text(pack_headers(r.headers)), sql.Val.Bytes(r.body.clone()), sql.text(target), sql.int(replay_of)],
+    )?
+    row.id
+}
+
+@derive(sql.Row)
+pub struct Saved {
+    pub id: i64
+}
+
+pub fn save_reply(id: i64, r: Reply) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "UPDATE hooks SET status = ?, res_headers = ?, res_body = ?, error = ?, ms = ? WHERE id = ?",
+        [sql.int(r.status.to_i64()), sql.text(pack_headers(r.headers)), sql.Val.Bytes(r.body.clone()), sql.text(r.error), sql.int(r.ms.to_i64()), sql.int(id)],
+    )?
+}
+
+pub fn get_hook(id: i64) -> Option<Hook> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<Hook>("SELECT id, inbox, at, method, path, headers, body, target, status, res_headers, res_body, error, ms, replay_of FROM hooks WHERE id = ?", [sql.int(id)])?
+}
+
+/// Newest first. `search` looks in the method, path and body, and in headers when `in_headers`.
+pub fn list_hooks(search: str, limit: u64, in_headers: bool) -> Vec<Summary> needs { sql.Db } fails { sql.Error } {
+    let q: str = std.text.ascii_lower_str(search)
+    let head: i64 = if in_headers { 1 } else { 0 }
+    sql.query_as<Summary>(
+        "SELECT id, inbox, at, method, path, status, error, ms, length(body) AS size, replay_of FROM hooks WHERE ?1 = '' OR instr(lower(method || ' ' || path), ?1) > 0 OR instr(lower(CAST(body AS TEXT)), ?1) > 0 OR (?2 = 1 AND instr(lower(headers), ?1) > 0) ORDER BY id DESC LIMIT ?3",
+        [sql.text(q), sql.int(head), sql.int(std.num.min(limit, 1000u64).to_i64())],
+    )?
+}
+
+/// Deletes history older than `days`; answers how many went.
+pub fn prune(days: u64) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let cutoff: i64 = std.time.wall_ns() / 1_000_000 - std.num.min(days, 100_000u64).to_i64() * 86_400_000
+    sql.exec("DELETE FROM hooks WHERE at_ms < ?", [sql.int(cutoff)])?
+}

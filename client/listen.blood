@@ -1,0 +1,195 @@
+/// `listen`: keep a WebSocket to the relay, save each request, forward it, send the reply back.
+/// The connection and the database belong to the main loop; workers only call the app.
+namespace hookvein
+
+const MAX_MESSAGE: u64 = 33_554_432
+const WORKERS: u64 = 12
+const PING_NS: u64 = 20_000_000_000
+const SILENT_NS: u64 = 90_000_000_000
+/// The relay gives up on a sender after 25 s; past this, delivering would only cause a duplicate.
+const STALE_NS: u64 = 20_000_000_000
+/// Requests that may wait for a worker.
+const QUEUE: u64 = 32
+
+pub struct Listen {
+    pub inbox: str
+    pub secret: str
+    pub relay: Relay
+    pub target: str
+    pub retries: u64 = 0
+}
+
+struct Job {
+    row: i64
+    received: u64
+    relay_id: str
+    generation: u64
+    target: str
+    retries: u64
+    request: Request
+}
+
+struct Done {
+    row: i64
+    relay_id: str
+    generation: u64
+    method: str
+    path: str
+    reply: Reply
+}
+
+fn worker(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { http.Client, std.sys.Clock } {
+    while true {
+        let job: Job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let reply: Reply = if std.sys.Clock.now() - job.received > STALE_NS {
+            Reply { error: "timeout" }
+        } else {
+            forward(job.target, job.request, job.retries)
+        }
+        let sent: bool = done.send(Done {
+            row: job.row, relay_id: job.relay_id.clone(), generation: job.generation,
+            method: job.request.method.clone(), path: job.request.path.clone(), reply,
+        }).is_ok()
+        if !sent { break }
+    }
+}
+
+fn outgoing(relay_id: str, r: Reply) -> str {
+    std.json.encode<Outgoing>(Outgoing {
+        v: PROTOCOL, kind: "response", id: relay_id.clone(), status: r.status, headers: r.headers.clone(),
+        body: std.enc.base64_str(r.body, std.enc.Base64.Standard), error: r.error.clone(),
+    })
+}
+
+fn report(d: Done) needs { std.sys.Stdio } {
+    let result: str = if d.reply.error.len() > 0 { d.reply.error.clone() } else { "${d.reply.status}" }
+    std.sys.Stdio.eprintln("#${d.row}  ${d.method} ${clean(hide_query(d.path))}  ->  $result  ${d.reply.ms} ms")
+}
+
+/// Saves a message from the relay and hands it to a worker.
+fn take(text: str, cfg: Listen, generation: u64, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>)
+    needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    let msg: Incoming = try { std.json.decode<Incoming>(text)? } catch {
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("ignored a message the client could not read"); return }
+    }
+    if msg.v != PROTOCOL { std.sys.Stdio.eprintln("the relay speaks another protocol version; update hookvein"); return }
+    let body: Vec<u8> = try { std.enc.base64_decode_vec(std.bytes.of_str(msg.body), std.enc.Base64.Standard)? } catch {
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("ignored a damaged body"); return }
+    }
+    let request = Request { method: msg.method.clone(), path: msg.path.clone(), headers: msg.headers.clone(), body }
+    // A busy or full database must not lose the webhook: forward it anyway and say so.
+    let row: i64 = try { save_request(cfg.inbox, cfg.target, request, 0)? } catch {
+        _ => { std.sys.Stdio.eprintln("could not save this webhook; forwarding it anyway"); 0 }
+    }
+    let method: str = request.method.clone()
+    let path: str = request.path.clone()
+    let job = Job { row, received: std.sys.Clock.now(), relay_id: msg.id.clone(), generation, target: cfg.target.clone(), retries: cfg.retries, request: move request }
+    // Never wait here: this loop also keeps the connection alive.
+    if !jobs.try_send(move job).is_ok() {
+        let reply = Reply { error: "busy" }
+        if !done.send(Done { row, relay_id: msg.id.clone(), generation, method, path, reply }).is_ok() {
+            std.sys.Stdio.eprintln("could not queue #$row")
+        }
+    }
+}
+
+enum Ended {
+    Lost,
+    Replaced,
+}
+
+/// Runs one connection until it ends.
+fn session(cfg: Listen, generation: u64, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, mut connected: bool)
+    -> Ended
+    needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio }
+    fails { http.WsConnError, sql.Error } {
+    let config = http.WsDialConfig {
+        allow_insecure: cfg.relay.ws.starts_with("ws://"),
+        allow_private_ips: true,
+        client: http.WsClientConfig { max_frame_bytes: MAX_MESSAGE, max_message_bytes: MAX_MESSAGE },
+    }
+    let conn = http.WsConn.connect(cfg.relay.ws, [("x-hookvein-secret", cfg.secret.clone()), ("x-hookvein-protocol", "$PROTOCOL")], .None, config)?
+    defer http.WsConn.abort(move conn)
+    connected = true
+    std.sys.Stdio.eprintln("connected")
+    let last_ping: u64 = std.sys.Clock.now()
+    let heard: u64 = std.sys.Clock.now()
+    loop {
+        // Replies first, so a finished request never waits for the next read.
+        while true {
+            let .Ok(d) = done.try_recv() else { break }
+            if d.row > 0 {
+                try { save_reply(d.row, d.reply)? } catch { _ => std.sys.Stdio.eprintln("could not save the reply to #${d.row}") }
+            }
+            report(d)
+            // A reply for an older connection has nowhere to go: the relay already failed it.
+            if d.generation == generation {
+                conn.send_text(outgoing(d.relay_id, d.reply), http.read_deadline(std.sys.Clock.now(), 30_000))?
+            }
+        }
+        let now: u64 = std.sys.Clock.now()
+        if now - heard > SILENT_NS { std.sys.Stdio.eprintln("the relay stopped answering"); return .Lost }
+        if now - last_ping >= PING_NS {
+            conn.send_ping(b"", http.read_deadline(now, 10_000))?
+            last_ping = now
+        }
+        let event: Option<http.WsEvent> = try { conn.next_event(http.read_deadline(now, 25))? } catch {
+            http.WsConnError.Transport(http.FetchError.Timeout {}) => continue(),
+            e => fail e,
+        }
+        let .Some(ev) = move event else { return .Lost }
+        heard = std.sys.Clock.now()
+        match ev {
+            .Message(.Text(text)) => take(text, cfg, generation, jobs, done),
+            .Closed(.Clean(.Status { code, .. })) => return if code == 4000 { .Replaced } else { .Lost },
+            .Closed(_) => return .Lost,
+            _ => (),
+        }
+    }
+}
+
+/// Connects, and keeps connecting, until a newer client takes the inbox over.
+fn keep_connected(cfg: Listen, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>)
+    needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio }
+    fails { sql.Error } {
+    let generation: u64 = 0
+    let wait: u64 = 1
+    loop {
+        generation += 1
+        let connected: bool = false
+        try {
+            if session(cfg, generation, jobs, done, mut connected)? is .Replaced {
+                std.sys.Stdio.eprintln("another client took over this inbox; stopping")
+                return
+            }
+        } catch {
+            http.WsConnError.Protocol(e) => std.sys.Stdio.eprintln("the relay refused the connection: $e"),
+            http.WsConnError.Transport(e) => std.sys.Stdio.eprintln("connection lost: $e"),
+            _ => ?,
+        }
+        if connected { wait = 1 }
+        std.sys.Stdio.eprintln("reconnecting in $wait s")
+        std.sys.Clock.sleep(std.time.seconds(wait.to_i64()))
+        wait = std.num.min(wait * 2, 30u64)
+    }
+}
+
+pub fn run_listen(cfg: Listen)
+    needs { sql.Db, http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio, std.tasks.Tasks }
+    fails { sql.Error } {
+    let jobs = std.sync.Channel.new<Job>(QUEUE)
+    let done = std.sync.Channel.new<Done>(0)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move done)
+    let workers: u64 = std.num.max(1u64, std.num.min(WORKERS, std.tasks.Tasks.carrier_limit() / 2))
+    let ended: Result<(), sql.Error> = scope {
+        let tasks = Vec.new_linear()
+        for _ in 0..workers { tasks.push_linear(fork { worker(jobs, done) }) }
+        let result: Result<(), sql.Error> = try { keep_connected(cfg, jobs, done)? }
+        // Workers end when the job queue closes.
+        std.sync.Channel.close(jobs)
+        for task in move tasks { std.tasks.Task.join_ok(move task) }
+        result
+    }
+    ended?
+}

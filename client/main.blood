@@ -1,0 +1,195 @@
+/// The `hookvein` command.
+namespace hookvein
+
+const HELP: str = r#"hookvein - webhooks on localhost, kept on your own machine
+
+  hookvein listen <port|port/path|url>   get a public URL and forward it to your app
+        --name <inbox>    a separate URL under this name (default: default)
+        --relay <url>     your own relay (or HOOKVEIN_RELAY)
+        --retry <n>       try again while your app is not running
+        --keep <days>     delete older history
+  hookvein url                           print an inbox URL
+  hookvein list [--search <text>]        saved webhooks, newest first  [--limit <n>]
+  hookvein show <id>                     one webhook and its reply     [--secrets]
+  hookvein replay <id>                   send it to your app again     [--to <target>] [--retry <n>]
+  hookvein curl <id>                     the same request as curl      [--to <target>] [--secrets]
+  hookvein diff <id> <id>                compare two webhooks          [--secrets]
+  hookvein verify <id> <github|razorpay|stripe>
+                                         check its signature (secret in HOOKVEIN_SIGNING_SECRET)
+  hookvein ui [--port <n>]               web page on 127.0.0.1 (default 4670)
+  hookvein mcp                           MCP server for coding agents, on stdio
+  hookvein inboxes                       names and URLs
+  hookvein clear --older-than <days>     delete history
+  hookvein version
+
+Data is in ~/.hookvein (or HOOKVEIN_HOME). For development and testing only.
+"#
+
+struct Args {
+    words: Vec<str> = []
+    flags: Map<str, str> = Map.new()
+}
+
+fn parse_args(raw: Vec<str>) -> Args fails { Problem } {
+    let words: Vec<str> = []
+    let flags: Map<str, str> = Map.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let a: str = raw[i].clone()
+        if a == "--secrets" || a == "--help" {
+            flags.insert(a.clone(), "yes")
+        } else if a.starts_with("--") {
+            let known: Vec<str> = ["--name", "--relay", "--retry", "--keep", "--search", "--limit", "--to", "--port", "--older-than"]
+            if !known.contains(a) {
+                fail Problem { why: "unknown option $a" }
+            }
+            if i + 1 >= raw.len() { fail Problem { why: "$a needs a value" } }
+            flags.insert(a.clone(), raw[i + 1].clone())
+            i += 1
+        } else {
+            words.push(a)
+        }
+        i += 1
+    }
+    Args { words, flags }
+}
+
+fn flag(a: Args, name: str) -> str {
+    a.flags.lookup(name) ?? ""
+}
+
+fn number(a: Args, name: str, fallback: u64) -> u64 fails { Problem } {
+    if a.flags.lookup(name) is .Some(text) {
+        return try { std.num.parse_u64(text)? } catch { _ => fail Problem { why: "$name takes a number" } }
+    }
+    fallback
+}
+
+fn id_at(a: Args, i: u64) -> i64 fails { Problem } {
+    if a.words.len() <= i { fail Problem { why: "give a webhook number (see `hookvein list`)" } }
+    let text: str = a.words[i].clone()
+    let digits: str = if text.starts_with("#") { text[1..text.len()].clone() } else { text.clone() }
+    try { std.num.parse_i64(digits)? } catch { _ => fail Problem { why: "$text is not a webhook number" } }
+}
+
+fn relay_of(a: Args) -> Relay needs { std.sys.Env } fails { BadAddress } {
+    let given: str = flag(a, "--relay")
+    if given.len() > 0 { return parse_relay(given)? }
+    let env: str = std.sys.Env.var("HOOKVEIN_RELAY") ?? ""
+    parse_relay(if env.len() > 0 { env } else { DEFAULT_RELAY })?
+}
+
+fn inbox_of(a: Args) -> str {
+    let name: str = flag(a, "--name")
+    if name.len() > 0 { name } else { "default" }
+}
+
+fn out(line: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("$line\n")? } catch { std.sys.IoError { .. } => () }
+}
+
+/// Commands that use the history.
+fn with_history(cmd: str, a: Args, dir: str)
+    needs { sql.Db, http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio, std.tasks.Tasks }
+    fails { sql.Error, Problem, BadAddress, std.sys.IoError, std.Malformed, std.os.Errno, http.RouteConflict, mcp.Error, mcp.stdio.Error } {
+    migrate()?
+    if cmd == "listen" {
+        if a.words.len() < 2 { fail Problem { why: "say where your app is, for example `hookvein listen 3000/webhook`" } }
+        let target: str = parse_target(a.words[1])?
+        let relay: Relay = relay_of(a)?
+        let name: str = inbox_of(a)
+        let secret: str = secret_for(dir, name)?
+        let keep: u64 = number(a, "--keep", 0)?
+        if keep > 0 { let _ = prune(keep)? }
+        std.sys.Stdio.eprintln("URL:  ${relay.public}/${inbox_id(secret)}\nto:   $target")
+        run_listen(Listen { inbox: name, secret, relay, target, retries: number(a, "--retry", 0)? })?
+    } else if cmd == "list" {
+        let rows: Vec<Summary> = list_hooks(flag(a, "--search"), number(a, "--limit", 30)?, true)?
+        if rows.len() == 0 { std.sys.Stdio.eprintln("no webhooks saved yet") }
+        for s in rows { out(summary_line(s)) }
+    } else if cmd == "show" {
+        out(describe(find_hook(id_at(a, 1)?)?, flag(a, "--secrets") == "yes"))
+    } else if cmd == "replay" {
+        let to: str = flag(a, "--to")
+        let target: str = if to.len() > 0 { parse_target(to)? } else { "" }
+        let (row, reply) = replay(id_at(a, 1)?, target, number(a, "--retry", 0)?)?
+        let result: str = if reply.error.len() > 0 { reply.error.clone() } else { "${reply.status}" }
+        out("#$row  $result  ${reply.ms} ms")
+        if reply.body.len() > 0 { out(clean(pretty_body(reply.body))) }
+        if reply.error.len() > 0 { fail Problem { why: "no reply from the app" } }
+    } else if cmd == "curl" {
+        let h: Hook = find_hook(id_at(a, 1)?)?
+        let to: str = flag(a, "--to")
+        let target: str = if to.len() > 0 { parse_target(to)? } else { h.target.clone() }
+        out(clean(as_curl(h, target, flag(a, "--secrets") == "yes")?))
+    } else if cmd == "diff" {
+        let first: Hook = find_hook(id_at(a, 1)?)?
+        let second: Hook = find_hook(id_at(a, 2)?)?
+        out(diff_hooks(first, second, flag(a, "--secrets") == "yes"))
+    } else if cmd == "verify" {
+        let h: Hook = find_hook(id_at(a, 1)?)?
+        if a.words.len() < 3 { fail Problem { why: "name the provider: github, razorpay or stripe" } }
+        // From the environment, so the secret stays out of the shell history and process list.
+        let secret: str = std.sys.Env.var("HOOKVEIN_SIGNING_SECRET") ?? ""
+        if secret.len() == 0 { fail Problem { why: "set HOOKVEIN_SIGNING_SECRET to the signing secret" } }
+        let verdict: str = check_signature(a.words[2], unpack_headers(h.headers), h.body, secret)
+        out(verdict)
+        if !verdict.starts_with("valid") { fail Problem { why: "signature check failed" } }
+    } else if cmd == "clear" {
+        if a.flags.lookup("--older-than") is .None { fail Problem { why: "say how old: `hookvein clear --older-than 30` (0 deletes everything)" } }
+        out("deleted ${prune(number(a, "--older-than", 0)?)?}")
+    } else if cmd == "ui" {
+        let port: u64 = number(a, "--port", 4670)?
+        if port == 0 || port > 65535 { fail Problem { why: "--port is 1 to 65535" } }
+        run_ui(port.to_u16())?
+    } else if cmd == "mcp" {
+        run_mcp()?
+    }
+}
+
+fn run(a: Args)
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Stdio, std.tasks.Tasks }
+    fails { sql.Error, Problem, BadAddress, std.sys.IoError, std.Malformed, std.os.Errno, http.RouteConflict, mcp.Error, mcp.stdio.Error } {
+    let cmd: str = if a.words.len() > 0 { a.words[0].clone() } else { "" }
+    if cmd == "version" {
+        out("hookvein $VERSION (protocol $PROTOCOL)")
+        return
+    }
+    if cmd == "" || cmd == "help" || flag(a, "--help") == "yes" {
+        out(HELP)
+        return
+    }
+    let commands: Vec<str> = ["listen", "url", "list", "show", "replay", "curl", "diff", "verify", "ui", "mcp", "inboxes", "clear"]
+    if !commands.contains(cmd) {
+        fail Problem { why: "unknown command $cmd (see `hookvein help`)" }
+    }
+    let dir: str = home_dir()?
+    ensure_home(dir)?
+    if cmd == "url" {
+        out("${relay_of(a)?.public}/${inbox_id(secret_for(dir, inbox_of(a))?)}")
+    } else if cmd == "inboxes" {
+        let relay: Relay = relay_of(a)?
+        for name in inbox_names(dir)? { out("$name  ${relay.public}/${inbox_id(secret_for(dir, name)?)}") }
+    } else {
+        private_db(dir)?
+        provide { sql.sqlite.Open(db_path(dir), .{}) } {
+            with_history(cmd, a, dir)?
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    // The app is on this machine or one the user chose, often over plain HTTP. No connection
+    // pooling: a restarted app must not be sent to over an old connection.
+    let local = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 0 }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(local), tls.Unaudited } {
+        try {
+            run(parse_args(std.os.args())?)?
+            0u8
+        } catch {
+            Problem { why } => { std.sys.Stdio.eprintln("hookvein: $why"); 1u8 },
+            BadAddress { text, why } => { std.sys.Stdio.eprintln("hookvein: $text: $why"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("hookvein: could not finish (database, file or network error)"); 1u8 },
+        }
+    }
+}

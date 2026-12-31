@@ -1,0 +1,66 @@
+/// Where the user's app and the relay are.
+namespace hookvein
+
+pub struct BadAddress {
+    pub text: str
+    pub why: str
+}
+
+/// `3000`, `3000/webhook`, `:3000/x`, `localhost:3000` or a full http(s) URL, without a trailing
+/// slash. The host always comes from the user, never from a sender.
+pub fn parse_target(text: str) -> str fails { BadAddress } {
+    if text.starts_with("http://") || text.starts_with("https://") { return trim_slash(text) }
+    let t: str = if text.starts_with(":") { text[1..text.len()].clone() } else { text.clone() }
+    if t.len() == 0 { fail BadAddress { text: text.clone(), why: "empty" } }
+    let parts: Vec<str> = t.split("/")
+    let port_only: bool = (try { std.num.parse_u64(parts[0])? } catch { _ => 0u64 }) > 0
+    if port_only { return trim_slash("http://127.0.0.1:$t") }
+    if !parts[0].contains(":") { fail BadAddress { text: text.clone(), why: "give a port, host:port or URL" } }
+    trim_slash("http://$t")
+}
+
+fn trim_slash(s: str) -> str {
+    if s.ends_with("/") { s[0..s.len() - 1].clone() } else { s.clone() }
+}
+
+/// The URL for a sender's `path` (which starts with `/`) under the user's target.
+pub fn join_target(target: str, path: str) -> str fails { BadAddress } {
+    if !path.starts_with("/") { fail BadAddress { text: path.clone(), why: "path must start with /" } }
+    if climbs(path) { fail BadAddress { text: path.clone(), why: "path must not contain .." } }
+    if path == "/" { return target.clone() }
+    if path.starts_with("/?") { return "$target${path[1..path.len()].clone()}" }
+    "$target$path"
+}
+
+/// Whether the path has a `..` segment, also written with %2e, %2f or a backslash, which some
+/// apps decode: it could leave the path prefix the user chose.
+fn climbs(path: str) -> bool {
+    let p: str = std.text.ascii_lower_str(path.split("?")[0])
+    let decoded: str = p.replace("%2e", ".").replace("%2f", "/").replace("%5c", "/").replace("\\", "/")
+    for segment in decoded.split("/") {
+        if segment == ".." { return true }
+    }
+    false
+}
+
+/// The WebSocket URL and the public base URL of a relay. Plain `http` only for this machine,
+/// because the inbox secret travels on this connection.
+pub struct Relay {
+    pub ws: str
+    pub public: str
+}
+
+pub fn parse_relay(text: str) -> Relay fails { BadAddress } {
+    let t: str = trim_slash(text)
+    let secure: bool = t.starts_with("https://") || t.starts_with("wss://")
+    let plain: bool = t.starts_with("http://") || t.starts_with("ws://")
+    if !secure && !plain { fail BadAddress { text: text.clone(), why: "relay must start with https://" } }
+    let parts: Vec<str> = t.split("://")
+    let rest: str = parts[1].clone()
+    let host: str = rest.split("/")[0].clone()
+    let local: bool = host == "localhost" || host.starts_with("localhost:") || host == "127.0.0.1" || host.starts_with("127.0.0.1:")
+    if plain && !local { fail BadAddress { text: text.clone(), why: "use https:// for a relay that is not on this machine" } }
+    let http_scheme: str = if secure { "https" } else { "http" }
+    let ws_scheme: str = if secure { "wss" } else { "ws" }
+    Relay { ws: "$ws_scheme://$rest/_connect", public: "$http_scheme://$rest" }
+}

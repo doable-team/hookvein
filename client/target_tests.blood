@@ -1,0 +1,35 @@
+namespace hookvein
+
+test "targets" {
+    assert parse_target("3000")? == "http://127.0.0.1:3000"
+    assert parse_target("3000/webhook")? == "http://127.0.0.1:3000/webhook"
+    assert parse_target(":8080/a/")? == "http://127.0.0.1:8080/a"
+    assert parse_target("localhost:3000")? == "http://localhost:3000"
+    assert parse_target("https://example.test/x")? == "https://example.test/x"
+    assert (try parse_target("nonsense")).is_err()
+}
+
+test "a sender's path stays under the user's host" {
+    assert join_target("http://127.0.0.1:3000/hook", "/")? == "http://127.0.0.1:3000/hook"
+    assert join_target("http://127.0.0.1:3000/hook", "/?a=1")? == "http://127.0.0.1:3000/hook?a=1"
+    assert join_target("http://127.0.0.1:3000", "//evil.test/x")? == "http://127.0.0.1:3000//evil.test/x"
+    assert (try join_target("http://127.0.0.1:3000", "@evil.test")).is_err()
+}
+
+test "a relay elsewhere must be https" {
+    assert parse_relay("https://r.test/")?.ws == "wss://r.test/_connect"
+    assert parse_relay("http://127.0.0.1:8787")?.public == "http://127.0.0.1:8787"
+    assert (try parse_relay("http://r.test")).is_err()
+    assert (try parse_relay("http://localhost.evil.test")).is_err()
+}
+
+test "inbox id is half of SHA-256" {
+    assert inbox_id("abc") == "ba7816bf8f01cfea414140de5dae2223"
+}
+
+test "a path cannot climb out of the target" {
+    for path in ["/../x", "/..%2f..%2fadmin", "/a/%2E%2e/b", "/a\\..\\b"] {
+        assert (try join_target("http://127.0.0.1:3000/hook", path)).is_err()
+    }
+    assert join_target("http://127.0.0.1:3000", "/a..b/c?x=../y")? == "http://127.0.0.1:3000/a..b/c?x=../y"
+}

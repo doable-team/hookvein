@@ -1,0 +1,36 @@
+/// Protocol version 1 (see ../protocol/PROTOCOL.md).
+namespace hookvein
+
+pub const PROTOCOL: u64 = 1
+/// The hosted relay. Override with `--relay` or `HOOKVEIN_RELAY`.
+pub const DEFAULT_RELAY: str = "https://hookvein.doable.team"
+pub const VERSION: str = "0.1.0"
+
+@derive(std.Json)
+pub struct Incoming {
+    pub v: u64
+    pub id: str
+    pub method: str
+    pub path: str
+    pub headers: Vec<Vec<str>>
+    pub body: str
+}
+
+@derive(std.Json)
+pub struct Outgoing {
+    pub v: u64
+    /// The JSON name is `type`.
+    @std.Json(rename: "type")
+    pub kind: str
+    pub id: str
+    pub status: u64
+    pub headers: Vec<Vec<str>>
+    pub body: str
+    pub error: str
+}
+
+/// The public half of an inbox: the first 16 bytes of SHA-256(secret), in hex.
+pub fn inbox_id(secret: str) -> str {
+    let hash: [u8; 32] = std.crypto.sha256(secret)
+    std.enc.hex_str(hash[0..16])
+}
