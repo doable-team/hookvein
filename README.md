@@ -23,19 +23,19 @@ sender <-            your app's real status, headers and body             <-
 
 ## Install
 
-Download the file for your machine from the [Releases page](https://github.com/doable-team/hookvein/releases). Each one is the same single program.
+Download the file for your machine from the [Releases page](https://github.com/doable-team/hookvein/releases/latest). Each one is the same single program.
 
 | Machine | File |
 |---|---|
-| Ubuntu or Debian, x64 | `hookvein_<version>_amd64.deb` |
-| Ubuntu 22.04, Debian 12 or newer, ARM64 | `hookvein_<version>_arm64.deb` |
-| Mac, Apple Silicon or Intel, macOS 15 or newer | `hookvein-<version>-macos.dmg` |
-| Just the program | `hookvein-<version>-linux-x64`, `-linux-arm64` or `-macos` |
+| Ubuntu or Debian, x64 | `hookvein_amd64.deb` |
+| Ubuntu 22.04, Debian 12 or newer, ARM64 | `hookvein_arm64.deb` |
+| Mac, Apple Silicon or Intel, macOS 15 or newer | `hookvein-macos.dmg` |
+| Just the program | `hookvein-linux-x64`, `-linux-arm64` or `-macos` |
 
 **Ubuntu and Debian**
 
 ```sh
-sudo apt install ./hookvein_*_amd64.deb
+sudo apt install ./hookvein_amd64.deb
 ```
 
 **Mac.** hookvein is a command, not an app with a window. Open the `.dmg`, then in Terminal:
@@ -53,8 +53,8 @@ not on an Intel Mac.
 **Just the program**
 
 ```sh
-chmod +x hookvein-*-linux-x64
-sudo mv hookvein-*-linux-x64 /usr/local/bin/hookvein
+chmod +x hookvein-linux-x64
+sudo mv hookvein-linux-x64 /usr/local/bin/hookvein
 ```
 
 Then run `hookvein version`.

@@ -5,6 +5,8 @@
 # Linux: plain binaries and .deb packages. x64 needs musl-dev; ARM64 needs gcc-aarch64-linux-gnu
 # and libc6-dev-arm64-cross.
 # macOS: one binary for Apple Silicon and Intel, plain and in a .dmg. Needs Xcode's command line tools.
+# File names carry no version: the website links to releases/latest/download/<name>. Publish as a full
+# release, not a pre-release, or those links keep pointing to the one before.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/.*version: "\(.*\)".*/\1/p' client/package.blood | head -1)
@@ -41,7 +43,7 @@ deb() { # binary, Debian architecture, Depends line or nothing
     echo " Gives a public URL, forwards webhooks to a local app and keeps every request"
     echo " on this machine. In development: for development and testing only."
   } > "$root/DEBIAN/control"
-  dpkg-deb --root-owner-group --build "$root" "$dist/hookvein_${version}_$2.deb"
+  dpkg-deb --root-owner-group --build "$root" "$dist/hookvein_$2.deb"
 }
 
 if [ "$(uname -s)" = Darwin ]; then
@@ -53,13 +55,13 @@ if [ "$(uname -s)" = Darwin ]; then
   lipo -create "$work/arm64" "$work/x64" -output "$work/dmg/hookvein"
   chmod 755 "$work/dmg/hookvein"
   docs "$work/dmg"
-  cp "$work/dmg/hookvein" "$dist/hookvein-$version-macos"
-  hdiutil create -quiet -volname "hookvein $version" -srcfolder "$work/dmg" -fs HFS+ -format UDZO "$dist/hookvein-$version-macos.dmg"
+  cp "$work/dmg/hookvein" "$dist/hookvein-macos"
+  hdiutil create -quiet -volname "hookvein $version" -srcfolder "$work/dmg" -fs HFS+ -format UDZO "$dist/hookvein-macos.dmg"
 else
-  build x86_64-linux-musl "$dist/hookvein-$version-linux-x64"
-  build aarch64-linux-gnu "$dist/hookvein-$version-linux-arm64"
-  deb "$dist/hookvein-$version-linux-x64" amd64 ""
-  deb "$dist/hookvein-$version-linux-arm64" arm64 "libc6 (>= 2.34)"
+  build x86_64-linux-musl "$dist/hookvein-linux-x64"
+  build aarch64-linux-gnu "$dist/hookvein-linux-arm64"
+  deb "$dist/hookvein-linux-x64" amd64 ""
+  deb "$dist/hookvein-linux-arm64" arm64 "libc6 (>= 2.34)"
 fi
 cp LICENSE THIRD-PARTY-NOTICES.md "$dist/"
 cp assets/fonts/OFL.txt "$dist/FONT-LICENSE.txt"

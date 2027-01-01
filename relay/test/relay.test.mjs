@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 // Relay behaviour against a local workerd, with a small stand-in client written here.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -218,9 +217,8 @@ test("browsers get a front page, its fonts and its one script", async () => {
   const js = await send(HOSTED, "/_page/scene.js", { method: "GET" });
   assert.match(js.headers["content-type"], /^text\/javascript/);
   assert.match(js.text, /getElementById\("stage"\)/);
-  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  for (const file of [`hookvein_${version}_amd64.deb`, `hookvein_${version}_arm64.deb`, `hookvein-${version}-macos.dmg`])
-    assert.ok(r.text.includes(`/releases/download/v${version}/${file}"`), file);
+  for (const file of ["hookvein_amd64.deb", "hookvein_arm64.deb", "hookvein-macos.dmg"])
+    assert.ok(r.text.includes(`/releases/latest/download/${file}"`), file);
   for (const f of r.text.match(/\/_font\/\w+\.woff2/g)) {
     const got = await send(HOSTED, f, { method: "GET" });
     assert.equal(got.status, 200);
