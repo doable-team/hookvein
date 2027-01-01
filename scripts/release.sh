@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds this system's downloads into dist/. Run it once on Linux and once on a Mac, put the files
-# together, then write SHA256SUMS: shasum -a 256 hookvein* > SHA256SUMS
+# together, add LICENSE, THIRD-PARTY-NOTICES.md and FONT-LICENSE.txt (the plain binaries carry no
+# licence texts), then write SHA256SUMS over every file. After a Blood upgrade, update the notices.
 # Linux: plain binaries and .deb packages. x64 needs musl-dev; ARM64 needs gcc-aarch64-linux-gnu
 # and libc6-dev-arm64-cross.
 # macOS: one binary for Apple Silicon and Intel, plain and in a .dmg. Needs Xcode's command line tools.
@@ -15,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 build() { (cd client && blood build hookvein.main --target "$1" -o "$2"); }
 
 docs() { # folder
-  cp LICENSE README.md PRIVACY.md "$1/"
+  cp LICENSE README.md PRIVACY.md THIRD-PARTY-NOTICES.md "$1/"
   cp assets/fonts/OFL.txt "$1/FONT-LICENSE.txt"
 }
 
@@ -35,7 +36,7 @@ deb() { # binary, Debian architecture, Depends line or nothing
     echo "Priority: optional"
     echo "Installed-Size: $(du -sk "$root/usr" | cut -f1)"
     if [ -n "$3" ]; then echo "Depends: $3"; fi
-    echo "Homepage: https://github.com/mrbeandev/hookvein"
+    echo "Homepage: https://github.com/doable-team/hookvein"
     echo "Description: receive webhooks on localhost and replay them"
     echo " Gives a public URL, forwards webhooks to a local app and keeps every request"
     echo " on this machine. In development: for development and testing only."
@@ -60,4 +61,6 @@ else
   deb "$dist/hookvein-$version-linux-x64" amd64 ""
   deb "$dist/hookvein-$version-linux-arm64" arm64 "libc6 (>= 2.34)"
 fi
+cp LICENSE THIRD-PARTY-NOTICES.md "$dist/"
+cp assets/fonts/OFL.txt "$dist/FONT-LICENSE.txt"
 ls -l "$dist"

@@ -108,7 +108,10 @@ pub fn run_ui(port: u16)
     fails { std.sys.IoError, http.RouteConflict, std.os.Errno } {
     let key: str = std.enc.hex_str(std.sys.Random.bytes(16)?)
     provide { Ui.App(key, port) } {
+        // Listen first, so the address works as soon as it is printed.
+        let listener: std.os.Fd = http.listen_on(http.LOOPBACK, port)?
+        defer std.sys.Net.close_quiet(move listener)
         std.sys.Stdio.eprintln("open http://127.0.0.1:$port/#$key")
-        http.serve(port)?
+        http.serve_on(listener, http.ServeOptions {}, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
     }
 }

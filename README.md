@@ -23,7 +23,7 @@ sender <-            your app's real status, headers and body             <-
 
 ## Install
 
-Download the file for your machine from the Releases page. Each one is the same single program.
+Download the file for your machine from the [Releases page](https://github.com/doable-team/hookvein/releases). Each one is the same single program.
 
 | Machine | File |
 |---|---|
@@ -137,5 +137,8 @@ cd client && blood pkg lock && blood build hookvein.main -o hookvein
 ## License
 
 [MIT](LICENSE). The bundled font, OpenMono, is under the [SIL Open Font License](assets/fonts/OFL.txt).
+The downloads also contain code from Blood and others: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
 hookvein is an independent project, not made by the Blood team.

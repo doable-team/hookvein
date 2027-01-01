@@ -213,6 +213,7 @@ test("browsers get a front page without scripts, and its fonts", async () => {
   assert.match(r.headers["content-security-policy"], /default-src 'none'/);
   assert.match(r.text, /we don't store your webhooks[\s\S]*abuse@example\.com/);
   assert.doesNotMatch(r.text, /<script/i);
+  assert.match(r.text, /href="https:\/\/github\.com\/[\w-]+\/hookvein\/releases"/);
   for (const f of r.text.match(/\/_font\/\w+\.woff2/g)) {
     const got = await send(HOSTED, f, { method: "GET" });
     assert.equal(got.status, 200);
