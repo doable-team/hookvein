@@ -206,3 +206,16 @@ test("senders together cannot fill the object's memory", async () => {
   for (const r of held) r.destroy();
   ws.close();
 });
+
+test("browsers get a front page without scripts, and its fonts", async () => {
+  const r = await send(HOSTED, "/", { method: "GET", headers: { accept: "text/html", "sec-fetch-mode": "navigate" } });
+  assert.match(r.headers["content-type"], /text\/html/);
+  assert.match(r.headers["content-security-policy"], /default-src 'none'/);
+  assert.match(r.text, /we don't store your webhooks[\s\S]*abuse@example\.com/);
+  assert.doesNotMatch(r.text, /<script/i);
+  for (const f of r.text.match(/\/_font\/\w+\.woff2/g)) {
+    const got = await send(HOSTED, f, { method: "GET" });
+    assert.equal(got.status, 200);
+    assert.match(got.text, /^wOF2/);
+  }
+});

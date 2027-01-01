@@ -188,6 +188,7 @@ try {
   r = await get("/");
   check("page served with a strict policy", r.status === 200 && /default-src 'none'/.test(r.headers["content-security-policy"]) && !r.text.includes("while down"));
   check("script and style served", (await get("/app.js")).status === 200 && (await get("/app.css")).status === 200);
+  check("fonts served", (await get("/text.woff2")).text.startsWith("wOF2") && (await get("/head.woff2")).text.startsWith("wOF2"));
   check("API refuses a missing or wrong key", (await get("/api/hooks")).status === 403 && (await get("/api/hooks", { "x-hookvein-key": "0".repeat(32) })).status === 403);
   check("another host name is refused (DNS rebinding)", (await get("/api/hooks", { host: "evil.example", "x-hookvein-key": key })).status === 403 && (await get("/", { host: "evil.example" })).status === 403);
   r = await get("/api/hooks?q=while+down", { "x-hookvein-key": key });

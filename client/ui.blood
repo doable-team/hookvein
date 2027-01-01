@@ -42,7 +42,7 @@ fn query_value(query: [u8], name: str) -> str {
 }
 
 fn secured(move r: http.Response) -> http.Response {
-    r.with_header("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    r.with_header("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         .with_header("x-content-type-options", "nosniff")
         .with_header("referrer-policy", "no-referrer")
         .with_header("cache-control", "no-store")
@@ -50,6 +50,11 @@ fn secured(move r: http.Response) -> http.Response {
 
 fn page(content_type: str, body: str) -> http.Response {
     secured(http.Response.text(200, body.clone()).with_content_type(content_type))
+}
+
+fn font(text: str) -> http.Response {
+    let bytes: Vec<u8> = try { std.enc.base64_decode_vec(std.bytes.of_str(text), std.enc.Base64.Standard)? } catch { std.Malformed { .. } => [] }
+    secured(http.Response.bytes(200, move bytes).with_content_type("font/woff2"))
 }
 
 layer Ui.App(key: str, port: u16): http.App needs { sql.Db, http.Client, std.sys.Clock } {
@@ -60,6 +65,8 @@ layer Ui.App(key: str, port: u16): http.App needs { sql.Db, http.Client, std.sys
         b.add(.Get, "/api/hooks", 3)?
         b.add(.Get, "/api/hook", 4)?
         b.add(.Post, "/api/replay", 5)?
+        b.add(.Get, "/text.woff2", 6)?
+        b.add(.Get, "/head.woff2", 7)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -71,6 +78,8 @@ layer Ui.App(key: str, port: u16): http.App needs { sql.Db, http.Client, std.sys
         if req.route_id() == 0 { return page("text/html; charset=utf-8", PAGE) }
         if req.route_id() == 1 { return page("text/css; charset=utf-8", CSS) }
         if req.route_id() == 2 { return page("text/javascript; charset=utf-8", JS) }
+        if req.route_id() == 6 { return font(FONT_TEXT) }
+        if req.route_id() == 7 { return font(FONT_HEAD) }
         if !std.crypto.ct_eq(req.header("x-hookvein-key") ?? "", key) {
             return secured(http.Response.text(403, "missing key\n"))
         }

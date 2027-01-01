@@ -3,6 +3,7 @@
   "name": "hookvein-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
+  "rules": [{ "type": "Data", "globs": ["**/*.woff2"], "fallthrough": true }],
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "Inbox" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }],
   "observability": { "enabled": false },

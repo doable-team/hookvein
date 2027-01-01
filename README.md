@@ -19,7 +19,7 @@ sender <-            your app's real status, headers and body             <-
 - **Use the hosted relay or your own.** The same open-source Worker runs on your Cloudflare
   account: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
-![A webhook fails, the handler is fixed, and the replay passes](assets/demo.gif)
+![Five steps: get a URL with hookvein listen 3000, a webhook makes the app return 500, hookvein show 1 prints what was sent, a typo is fixed, and hookvein replay 1 returns 200](assets/demo.gif)
 
 ## Install
 
@@ -107,4 +107,6 @@ cd client && blood pkg lock && blood build hookvein.main -o hookvein
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled font, OpenMono, is under the [SIL Open Font License](assets/fonts/OFL.txt).
+
+hookvein is an independent project, not made by the Blood team.

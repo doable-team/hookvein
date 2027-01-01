@@ -4,7 +4,7 @@ namespace hookvein
 pub const PROTOCOL: u64 = 1
 /// The hosted relay. Override with `--relay` or `HOOKVEIN_RELAY`.
 pub const DEFAULT_RELAY: str = "https://hookvein.doable.team"
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 @derive(std.Json)
 pub struct Incoming {

@@ -1,4 +1,5 @@
 /// The local web page. Everything from a webhook is put in as text, never as HTML.
+/// Colours and type follow https://blood-lang.org/.
 namespace hookvein
 
 pub const PAGE: str = r##"<!doctype html>
@@ -6,31 +7,47 @@ pub const PAGE: str = r##"<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/app.css"></head>
 <body>
-<header><b>hookvein</b><input id="q" type="search" placeholder="Search method, path, headers, body"></header>
+<header><h1><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#dc1f3a" d="M16 1 27 19a11.5 11.5 0 1 1-22 0Z"/><path fill="none" stroke="#090909" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M19 14.6v8.4a4.4 4.4 0 0 1-8.8 0v-3.6l3 2.6"/><circle cx="19" cy="12.4" r="2.2" fill="none" stroke="#090909" stroke-width="1.8"/></svg>hookvein</h1>
+<input id="q" type="search" aria-label="Search" placeholder="search"></header>
 <main><ul id="list"></ul>
 <section><div id="bar" hidden><button id="replay">Replay</button>
-<label><input id="secrets" type="checkbox"> Show hidden headers</label><span id="note"></span></div>
-<pre id="detail">Waiting for webhooks.</pre></section></main>
+<label><input id="secrets" type="checkbox"> show hidden headers</label><span id="note" role="status"></span></div>
+<pre id="detail">waiting for webhooks.</pre></section></main>
 <script src="/app.js"></script>
 </body></html>
 "##
 
 pub const CSS: str = r##"
-:root { color-scheme: light dark; }
-body { margin: 0; font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
-header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #8884; }
-header input { flex: 1; padding: 6px 8px; }
-header input::placeholder { color: inherit; opacity: .7; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/text.woff2") format("woff2"); }
+@font-face { font-family: "OpenMono Cond"; src: url("/head.woff2") format("woff2"); font-weight: 500; }
+:root { color-scheme: dark; accent-color: #dc1f3a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #090909; color: #e6e6e6; font: 15px/1.6 "OpenMono Kinky", "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; display: flex; flex-direction: column; height: 100vh; }
+header { display: flex; gap: 32px; align-items: center; padding: 14px 20px; border-bottom: 1px solid #2a2a2a; }
+h1 { display: flex; align-items: center; gap: 9px; margin: 0; font: 500 27px/1 "OpenMono Cond", ui-monospace, monospace; letter-spacing: .02em; text-transform: uppercase; color: #fff; }
+h1 svg { width: 22px; height: 25px; }
+header input { flex: 1; min-width: 0; padding: 8px 12px; background: #141414; color: #fff; border: 0; border-bottom: 2px solid #3a3a3a; border-radius: 0; font: inherit; }
+header input::placeholder { color: #a2a2a2; opacity: 1; }
+header input:focus { outline: 0; border-color: #dc1f3a; }
 main { flex: 1; display: flex; min-height: 0; }
-ul { list-style: none; margin: 0; padding: 0; width: 38%; overflow: auto; border-right: 1px solid #8884; }
-li { padding: 6px 12px; border-bottom: 1px solid #8882; cursor: pointer; word-break: break-all; }
-li.on { background: #4a90d933; }
-li.bad .s { color: #d9534f; }
-li .s { font-weight: 600; margin-right: 8px; }
-li small { display: block; opacity: .6; }
-section { flex: 1; overflow: auto; padding: 8px 12px; }
-#bar { display: flex; gap: 12px; align-items: center; }
-pre { white-space: pre-wrap; word-break: break-all; font: 13px/1.45 ui-monospace, monospace; }
+ul { list-style: none; margin: 0; padding: 0; width: 38%; overflow: auto; border-right: 1px solid #2a2a2a; }
+li { border-bottom: 1px solid #1c1c1c; }
+li button { display: block; width: 100%; padding: 10px 20px 10px 17px; border: 0; border-left: 3px solid transparent; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+li button:hover { background: #111; }
+li.on button { background: #191919; border-left-color: #dc1f3a; }
+li .s { margin-right: 1ch; padding: 0 .5ch; background: #262626; color: #fff; }
+li.bad .s { background: #dc1f3a; color: #090909; }
+li small { display: block; font-size: 13px; color: #9a9a9a; }
+section { flex: 1; min-width: 0; overflow: auto; padding: 16px 24px; }
+#bar { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; color: #a2a2a2; }
+#bar[hidden] { display: none; }
+#replay { padding: 5px 16px; border: 0; background: #dc1f3a; color: #090909; font: inherit; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; }
+#replay:hover { background: #ff4258; }
+:focus-visible { outline: 2px solid #ff4258; outline-offset: -2px; }
+#note { color: #fff; }
+pre { margin: 16px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: #ddd; }
+pre b { font: 500 18px/1.6 "OpenMono Cond", ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; color: #ff4258; }
+@media (max-width: 760px) { header { gap: 16px; } main { flex-direction: column; } ul { width: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid #2a2a2a; } }
 "##
 
 pub const JS: str = r##"
@@ -46,29 +63,45 @@ async function api(path, method) {
   return r.json();
 }
 function row(h) {
-  const li = document.createElement("li");
+  const li = document.createElement("li"), b = document.createElement("button");
   const s = document.createElement("span"), t = document.createElement("span"), m = document.createElement("small");
   s.className = "s"; s.textContent = h.error || h.status || "...";
   t.textContent = h.method + " " + h.path;
-  m.textContent = "#" + h.id + "  " + h.at + "  " + h.inbox + "  " + h.ms + " ms" + (h.replay_of ? "  replay of #" + h.replay_of : "");
+  m.textContent = "#" + h.id + "  " + h.at.slice(0, 19).replace("T", " ") + " UTC  " + h.inbox + "  " + h.ms + " ms" + (h.replay_of ? "  replay of #" + h.replay_of : "");
   if (h.error || h.status >= 400) li.className = "bad";
   if (h.id === chosen) li.classList.add("on");
-  li.append(s, t, m);
-  li.onclick = () => show(h.id);
+  b.append(s, t, m);
+  b.onclick = () => show(h.id);
+  li.append(b);
   return li;
+}
+// Headings are picked out by their exact text; every line is still added as text.
+function detail(text) {
+  const parts = text.split(/^(Request headers:|Request body \(\d+ bytes\):|Reply: .*|Reply body \(\d+ bytes\):)$/m);
+  $("detail").replaceChildren(...parts.map((p, i) => {
+    if (i % 2 === 0) return document.createTextNode(p);
+    const b = document.createElement("b");
+    b.textContent = p;
+    return b;
+  }));
 }
 async function refresh() {
   try {
     const d = await api("/api/hooks?q=" + encodeURIComponent($("q").value));
     const now = JSON.stringify(d) + chosen;
-    if (now !== last) { last = now; $("list").replaceChildren(...d.hooks.map(row)); }
+    if (now !== last) {
+      last = now;
+      const at = [...$("list").querySelectorAll("button")].indexOf(document.activeElement);
+      $("list").replaceChildren(...d.hooks.map(row));
+      if (at >= 0) { const b = $("list").querySelector(".on button"); if (b) b.focus(); }
+    }
   } catch (e) { $("detail").textContent = e.message; }
 }
 async function show(id) {
   chosen = id;
   try {
     const d = await api("/api/hook?id=" + id + ($("secrets").checked ? "&secrets=1" : ""));
-    $("detail").textContent = d.text;
+    detail(d.text);
     $("bar").hidden = false;
   } catch (e) { $("detail").textContent = e.message; }
   refresh();
@@ -76,10 +109,10 @@ async function show(id) {
 $("q").oninput = refresh;
 $("secrets").onchange = () => chosen && show(chosen);
 $("replay").onclick = async () => {
-  $("note").textContent = "Sending...";
+  $("note").textContent = "sending...";
   try {
     const d = await api("/api/replay?id=" + chosen, "POST");
-    $("note").textContent = "Saved as #" + d.id + ": " + (d.error || d.status);
+    $("note").textContent = "saved as #" + d.id + ": " + (d.error || d.status);
     await show(d.id);
   } catch (e) { $("note").textContent = e.message; }
 };

@@ -10,7 +10,8 @@ for pair in x86_64-linux-musl:linux-x64 aarch64-linux-gnu:linux-arm64; do
   work=$(mktemp -d)
   (cd client && blood build hookvein.main --target "$target" -o "$work/hookvein")
   cp LICENSE README.md PRIVACY.md "$work/"
-  tar czf "dist/hookvein-$version-$name.tar.gz" -C "$work" hookvein LICENSE README.md PRIVACY.md
+  cp assets/fonts/OFL.txt "$work/FONT-LICENSE.txt"
+  tar czf "dist/hookvein-$version-$name.tar.gz" -C "$work" hookvein LICENSE README.md PRIVACY.md FONT-LICENSE.txt
   rm -rf "$work"
 done
 (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
