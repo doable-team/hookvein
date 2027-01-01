@@ -23,14 +23,28 @@ sender <-            your app's real status, headers and body             <-
 
 ## Install
 
-Linux x64 and ARM64. Download the archive for your machine from the Releases page, then:
+Download the archive for your machine from the Releases page:
+
+| Machine | Archive |
+|---|---|
+| Mac with Apple Silicon, macOS 15 or newer | `macos-arm64` |
+| Mac with Intel, macOS 15 or newer | `macos-x64` (tested under Rosetta, not on an Intel Mac) |
+| Linux x64 | `linux-x64` |
+| Linux ARM64 | `linux-arm64` |
 
 ```sh
-tar xzf hookvein-*-linux-x64.tar.gz
+tar xzf hookvein-*-macos-arm64.tar.gz
 ./hookvein version
 ```
 
-macOS and Windows builds are not available yet.
+The Mac builds are not notarized by Apple, so macOS blocks them if you download with a browser.
+After checking the archive against `SHA256SUMS`, allow it with:
+
+```sh
+xattr -d com.apple.quarantine hookvein
+```
+
+There is no Windows build yet.
 
 ## Use
 
