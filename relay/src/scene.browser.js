@@ -1,3 +1,21 @@
+// Download buttons: bring the one for this computer to the front. Nothing is sent anywhere.
+(async () => {
+  const get = document.getElementById("get");
+  if (!get) return;
+  const ua = navigator.userAgent, card = (os) => get.querySelector(`[data-os=${os}]`), hint = document.getElementById("hint");
+  // iPads call themselves Macs, and Android calls itself Linux
+  if (/Android|iPhone|iPad|iPod|Mobile/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) { hint.textContent = "hookvein runs on a computer: open this page there to download it."; return; }
+  const os = /Windows/.test(ua) ? "windows" : /Macintosh/.test(ua) ? "mac" : /Linux|X11/.test(ua) && !/CrOS/.test(ua) ? "linux" : "";
+  if (!os) return;
+  const mine = card(os === "windows" ? "linux" : os);
+  mine.classList.add("mine");
+  mine.querySelector("b").textContent = os === "windows" ? "Download for WSL" : os === "mac" ? "Download for Mac" : "Download for Linux";
+  if (os === "windows") hint.textContent = "on Windows? our .exe is coming soon. today, the Linux version works inside WSL.";
+  let arm = /aarch64|arm64/i.test(ua);
+  try { arm = arm || (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture === "arm"; } catch { /* not in every browser */ }
+  if (arm && os !== "mac") { mine.href = mine.dataset.arm; mine.querySelector(".arch").textContent = "ARM64"; }
+})();
+
 // The front page's animation. Everything is drawn here, pixel by pixel, and dithered to a few inks.
 // Each frame depends only on the story and the time, so any step can be jumped to.
 (() => {

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // Relay behaviour against a local workerd, with a small stand-in client written here.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -212,11 +213,14 @@ test("browsers get a front page, its fonts and its one script", async () => {
   assert.match(r.headers["content-type"], /text\/html/);
   assert.match(r.headers["content-security-policy"], /default-src 'none'/);
   assert.match(r.text, /we don't store your webhooks[\s\S]*abuse@example\.com/);
+  assert.match(r.headers["cache-control"], /no-transform/);
   assert.deepEqual(r.text.match(/<script[^>]*>[^<]*/gi), ['<script src="/_page/scene.js" defer>']);
   const js = await send(HOSTED, "/_page/scene.js", { method: "GET" });
   assert.match(js.headers["content-type"], /^text\/javascript/);
   assert.match(js.text, /getElementById\("stage"\)/);
-  assert.match(r.text, /href="https:\/\/github\.com\/[\w-]+\/hookvein\/releases"/);
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const file of [`hookvein_${version}_amd64.deb`, `hookvein_${version}_arm64.deb`, `hookvein-${version}-macos.dmg`])
+    assert.ok(r.text.includes(`/releases/download/v${version}/${file}"`), file);
   for (const f of r.text.match(/\/_font\/\w+\.woff2/g)) {
     const got = await send(HOSTED, f, { method: "GET" });
     assert.equal(got.status, 200);

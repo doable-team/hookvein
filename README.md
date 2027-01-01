@@ -59,7 +59,9 @@ sudo mv hookvein-*-linux-x64 /usr/local/bin/hookvein
 
 Then run `hookvein version`.
 
-There is no Windows build yet.
+**Windows.** A Windows build is coming. Until then, use the Linux `.deb` inside
+[WSL](https://learn.microsoft.com/windows/wsl/install) with Ubuntu, and run your app inside WSL too, so
+that both share the same `localhost`. We have not tested hookvein in WSL ourselves yet.
 
 ## Use
 
