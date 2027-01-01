@@ -1,7 +1,7 @@
 // hookvein relay: holds the sender's request while the client answers over a WebSocket.
 // It writes nothing to storage and logs nothing about requests.
 import { DurableObject } from "cloudflare:workers";
-import { font, page } from "./page";
+import { asset, page } from "./page";
 
 interface Limiter { limit(options: { key: string }): Promise<{ success: boolean }> }
 
@@ -128,8 +128,8 @@ export default {
       // A page for browsers, plain text for curl.
       return /text\/html/.test(request.headers.get("accept") ?? "") ? page(env.ABUSE_CONTACT) : about(env);
     }
-    const asset = font(url.pathname);
-    if (asset) return asset;
+    const file = asset(url.pathname);
+    if (file) return file;
     if (!(await allowed(env.RATE_IP, ip))) return plain(429, "too many requests from your address");
 
     if (url.pathname === "/_connect") {

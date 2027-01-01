@@ -207,12 +207,15 @@ test("senders together cannot fill the object's memory", async () => {
   ws.close();
 });
 
-test("browsers get a front page without scripts, and its fonts", async () => {
+test("browsers get a front page, its fonts and its one script", async () => {
   const r = await send(HOSTED, "/", { method: "GET", headers: { accept: "text/html", "sec-fetch-mode": "navigate" } });
   assert.match(r.headers["content-type"], /text\/html/);
   assert.match(r.headers["content-security-policy"], /default-src 'none'/);
   assert.match(r.text, /we don't store your webhooks[\s\S]*abuse@example\.com/);
-  assert.doesNotMatch(r.text, /<script/i);
+  assert.deepEqual(r.text.match(/<script[^>]*>[^<]*/gi), ['<script src="/_page/scene.js" defer>']);
+  const js = await send(HOSTED, "/_page/scene.js", { method: "GET" });
+  assert.match(js.headers["content-type"], /^text\/javascript/);
+  assert.match(js.text, /getElementById\("stage"\)/);
   assert.match(r.text, /href="https:\/\/github\.com\/[\w-]+\/hookvein\/releases"/);
   for (const f of r.text.match(/\/_font\/\w+\.woff2/g)) {
     const got = await send(HOSTED, f, { method: "GET" });
