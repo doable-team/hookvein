@@ -1,26 +1,63 @@
 #!/bin/sh
-# Builds this system's download archives into dist/. Run it once on Linux and once on a Mac, put
-# the archives together, then write SHA256SUMS: shasum -a 256 *.tar.gz > SHA256SUMS
-# Linux x64 needs musl-dev; ARM64 needs gcc-aarch64-linux-gnu and libc6-dev-arm64-cross.
-# macOS needs Xcode's command line tools.
+# Builds this system's downloads into dist/. Run it once on Linux and once on a Mac, put the files
+# together, then write SHA256SUMS: shasum -a 256 hookvein* > SHA256SUMS
+# Linux: plain binaries and .deb packages. x64 needs musl-dev; ARM64 needs gcc-aarch64-linux-gnu
+# and libc6-dev-arm64-cross.
+# macOS: one binary for Apple Silicon and Intel, plain and in a .dmg. Needs Xcode's command line tools.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/.*version: "\(.*\)".*/\1/p' client/package.blood | head -1)
-case $(uname -s) in
-  Darwin) pairs="macos-arm64:macos-arm64 macos-x64:macos-x64" ;;
-  *) pairs="x86_64-linux-musl:linux-x64 aarch64-linux-gnu:linux-arm64" ;;
-esac
-export COPYFILE_DISABLE=1 # no ._ files in archives made on a Mac
 rm -rf dist && mkdir -p dist
-for pair in $pairs; do
-  target=${pair%:*} name=${pair#*:}
-  work=$(mktemp -d)
+dist=$PWD/dist
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+build() { (cd client && blood build hookvein.main --target "$1" -o "$2"); }
+
+docs() { # folder
+  cp LICENSE README.md PRIVACY.md "$1/"
+  cp assets/fonts/OFL.txt "$1/FONT-LICENSE.txt"
+}
+
+deb() { # binary, Debian architecture, Depends line or nothing
+  root=$work/deb-$2
+  mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/doc/hookvein"
+  install -m 755 "$1" "$root/usr/bin/hookvein"
+  docs "$root/usr/share/doc/hookvein"
+  mv "$root/usr/share/doc/hookvein/LICENSE" "$root/usr/share/doc/hookvein/copyright"
+  chmod -R u=rwX,go=rX "$root"
+  {
+    echo "Package: hookvein"
+    echo "Version: $version"
+    echo "Architecture: $2"
+    echo "Maintainer: mrbeandev <34623886+mrbeandev@users.noreply.github.com>"
+    echo "Section: devel"
+    echo "Priority: optional"
+    echo "Installed-Size: $(du -sk "$root/usr" | cut -f1)"
+    if [ -n "$3" ]; then echo "Depends: $3"; fi
+    echo "Homepage: https://github.com/mrbeandev/hookvein"
+    echo "Description: receive webhooks on localhost and replay them"
+    echo " Gives a public URL, forwards webhooks to a local app and keeps every request"
+    echo " on this machine. In development: for development and testing only."
+  } > "$root/DEBIAN/control"
+  dpkg-deb --root-owner-group --build "$root" "$dist/hookvein_${version}_$2.deb"
+}
+
+if [ "$(uname -s)" = Darwin ]; then
+  build macos-arm64 "$work/arm64"
   # Blood 0.0.28's default Intel Mac build fails TLS under Rosetta (BadRecordMac); generic works.
-  if [ "$name" = macos-x64 ]; then export BLOOD_CPU=generic; else unset BLOOD_CPU; fi
-  (cd client && blood build hookvein.main --target "$target" -o "$work/hookvein")
-  cp LICENSE README.md PRIVACY.md "$work/"
-  cp assets/fonts/OFL.txt "$work/FONT-LICENSE.txt"
-  tar czf "dist/hookvein-$version-$name.tar.gz" -C "$work" hookvein LICENSE README.md PRIVACY.md FONT-LICENSE.txt
-  rm -rf "$work"
-done
-ls -l dist
+  export BLOOD_CPU=generic
+  build macos-x64 "$work/x64"
+  mkdir "$work/dmg"
+  lipo -create "$work/arm64" "$work/x64" -output "$work/dmg/hookvein"
+  chmod 755 "$work/dmg/hookvein"
+  docs "$work/dmg"
+  cp "$work/dmg/hookvein" "$dist/hookvein-$version-macos"
+  hdiutil create -quiet -volname "hookvein $version" -srcfolder "$work/dmg" -fs HFS+ -format UDZO "$dist/hookvein-$version-macos.dmg"
+else
+  build x86_64-linux-musl "$dist/hookvein-$version-linux-x64"
+  build aarch64-linux-gnu "$dist/hookvein-$version-linux-arm64"
+  deb "$dist/hookvein-$version-linux-x64" amd64 ""
+  deb "$dist/hookvein-$version-linux-arm64" arm64 "libc6 (>= 2.34)"
+fi
+ls -l "$dist"

@@ -23,26 +23,41 @@ sender <-            your app's real status, headers and body             <-
 
 ## Install
 
-Download the archive for your machine from the Releases page:
+Download the file for your machine from the Releases page. Each one is the same single program.
 
-| Machine | Archive |
+| Machine | File |
 |---|---|
-| Mac with Apple Silicon, macOS 15 or newer | `macos-arm64` |
-| Mac with Intel, macOS 15 or newer | `macos-x64` (tested under Rosetta, not on an Intel Mac) |
-| Linux x64 | `linux-x64` |
-| Linux ARM64 | `linux-arm64` |
+| Ubuntu or Debian, x64 | `hookvein_<version>_amd64.deb` |
+| Ubuntu 22.04, Debian 12 or newer, ARM64 | `hookvein_<version>_arm64.deb` |
+| Mac, Apple Silicon or Intel, macOS 15 or newer | `hookvein-<version>-macos.dmg` |
+| Just the program | `hookvein-<version>-linux-x64`, `-linux-arm64` or `-macos` |
+
+**Ubuntu and Debian**
 
 ```sh
-tar xzf hookvein-*-macos-arm64.tar.gz
-./hookvein version
+sudo apt install ./hookvein_*_amd64.deb
 ```
 
-The Mac builds are not notarized by Apple, so macOS blocks them if you download with a browser.
-After checking the archive against `SHA256SUMS`, allow it with:
+**Mac.** hookvein is a command, not an app with a window. Open the `.dmg`, then in Terminal:
 
 ```sh
-xattr -d com.apple.quarantine hookvein
+sudo mkdir -p /usr/local/bin
+sudo cp "/Volumes/hookvein "*/hookvein /usr/local/bin/
+sudo xattr -d com.apple.quarantine /usr/local/bin/hookvein
 ```
+
+The last line is needed because the Mac build is not notarized by Apple, so macOS blocks it after a
+browser download. Check the file against `SHA256SUMS` first. The Intel half was tested under Rosetta,
+not on an Intel Mac.
+
+**Just the program**
+
+```sh
+chmod +x hookvein-*-linux-x64
+sudo mv hookvein-*-linux-x64 /usr/local/bin/hookvein
+```
+
+Then run `hookvein version`.
 
 There is no Windows build yet.
 
