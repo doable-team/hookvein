@@ -1,6 +1,7 @@
 Package {
     name: "hookvein"
     version: "0.1.4"
+    toolchain: "0.0.28"
     entry: "hookvein.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
